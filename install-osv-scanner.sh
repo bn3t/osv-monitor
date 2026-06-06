@@ -18,10 +18,9 @@ case "${ARCH}" in
         ;;
 esac
 
-# Strip leading 'v' for filenames
-VER="${OSV_VERSION#v}"
 BASE="https://github.com/google/osv-scanner/releases/download/${OSV_VERSION}"
-ASSET="osv-scanner_${VER}_linux_${ARCH}"
+ASSET="osv-scanner_linux_${ARCH}"
+CHECKSUM_FILE="osv-scanner_SHA256SUMS"
 
 if [[ "${1:-}" != "--update" ]] && [[ -x "${BINARY}" ]]; then
     INSTALLED="$("${BINARY}" --version 2>&1 | head -1)"
@@ -39,7 +38,7 @@ echo "  Downloading binary..."
 curl -fsSL -o "${TMP_DIR}/osv-scanner" "${BASE}/${ASSET}"
 
 echo "  Downloading checksums..."
-curl -fsSL -o "${TMP_DIR}/checksums.txt" "${BASE}/checksums.txt"
+curl -fsSL -o "${TMP_DIR}/checksums.txt" "${BASE}/${CHECKSUM_FILE}"
 
 echo "  Verifying sha256..."
 EXPECTED="$(grep " ${ASSET}$" "${TMP_DIR}/checksums.txt" | awk '{print $1}')"
