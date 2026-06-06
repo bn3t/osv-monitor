@@ -8,6 +8,7 @@ Wants=network-online.target
 Type=oneshot
 User=osv-monitor
 Group=osv-monitor
+EnvironmentFile=-/opt/osv-monitor/.env
 ExecStart=/opt/osv-monitor/run-scan.sh
 WorkingDirectory=/opt/osv-monitor
 

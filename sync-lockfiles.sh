@@ -5,8 +5,15 @@
 # explicitly per-project via the `token_env` field in projects.yaml.
 # Soft-fails per project so one broken repo doesn't abort the whole run.
 set -uo pipefail
+export GIT_TERMINAL_PROMPT=0
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Load .env if present (for manual/sudo invocations outside systemd)
+if [[ -f "${SCRIPT_DIR}/.env" ]]; then
+    # shellcheck disable=SC1091
+    set -a; source "${SCRIPT_DIR}/.env"; set +a
+fi
 REPOS_DIR="${SCRIPT_DIR}/repos"
 PROJECTS_YAML="${SCRIPT_DIR}/projects.yaml"
 LOG_FILE="${SCRIPT_DIR}/logs/osv-monitor.log"
@@ -85,6 +92,13 @@ while IFS= read -r project; do
     # Resolve token
     TOKEN_ENV="$(resolve_token_env "${GIT_URL}" "${TOKEN_ENV_OVERRIDE}")"
     TOKEN="${!TOKEN_ENV:-}"
+
+    if [[ -z "${TOKEN}" && "${GIT_URL}" == https://* ]]; then
+        log "ERROR: ${TOKEN_ENV} is not set; cannot clone ${NAME} over HTTPS without a token"
+        FAILED=$((FAILED + 1))
+        continue
+    fi
+
     AUTH_URL="$(inject_token "${GIT_URL}" "${TOKEN}")"
 
     log "Syncing ${NAME} (branch: ${BRANCH}, auth: ${TOKEN_ENV:-none})..."
