@@ -11,8 +11,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Load .env if present (for manual/sudo invocations outside systemd)
 if [[ -f "${SCRIPT_DIR}/.env" ]]; then
-    # shellcheck disable=SC1091
-    set -a; source "${SCRIPT_DIR}/.env"; set +a
+    set -a
+    # shellcheck source=/dev/null
+    source "${SCRIPT_DIR}/.env"
+    set +a
 fi
 REPOS_DIR="${SCRIPT_DIR}/repos"
 PROJECTS_YAML="${SCRIPT_DIR}/projects.yaml"
