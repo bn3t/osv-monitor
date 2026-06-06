@@ -1,0 +1,22 @@
+[Unit]
+Description=OSV-Scanner npm CVE monitor
+Documentation=file:///opt/osv-monitor/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=osv-monitor
+Group=osv-monitor
+ExecStart=/opt/osv-monitor/run-scan.sh
+WorkingDirectory=/opt/osv-monitor
+
+# Security hardening
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=full
+ReadWritePaths=/opt/osv-monitor
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=osv-monitor

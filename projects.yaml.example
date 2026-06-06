@@ -1,0 +1,47 @@
+# OSV Monitor — project inventory
+# Copy this file to projects.yaml and configure for your environment.
+# projects.yaml is NOT committed to git (it contains instance-specific config).
+#
+# Token resolution (HTTPS only; SSH repos use ssh-agent / deploy key):
+#   - Per-project: set `token_env` to the name of the env var holding the token.
+#   - Auto-detect (default): resolved from the git hostname —
+#       github.com          → GITHUB_TOKEN
+#       gitlab.com / *gitlab* → GITLAB_TOKEN
+#       anything else       → GIT_TOKEN
+#   Tokens are loaded from .env at runtime; never put them in this file.
+
+defaults:
+  # Alert when CVSS base score >= this value OR severity label is in severity_labels.
+  severity_threshold_cvss: 7.0
+  severity_labels:
+    - CRITICAL
+    - HIGH
+
+projects:
+  # ── GitHub example ───────────────────────────────────────────────────────────
+  - name: my-github-app
+    git_url: https://github.com/your-org/your-repo.git
+    branch: main
+    lockfiles:
+      - package-lock.json   # root lockfile
+      # - apps/web/package-lock.json   # monorepo: add more paths as needed
+    # token_env: GITHUB_TOKEN   # optional; auto-detected from github.com hostname
+    enabled: true
+
+  # ── GitLab example ───────────────────────────────────────────────────────────
+  - name: my-gitlab-app
+    git_url: https://gitlab.com/your-group/your-repo.git
+    branch: main
+    lockfiles:
+      - package-lock.json
+    # token_env: GITLAB_TOKEN   # optional; auto-detected from gitlab hostname
+    enabled: false   # set to true when ready
+
+  # ── Self-hosted GitLab example ────────────────────────────────────────────────
+  - name: my-internal-app
+    git_url: https://git.example.com/team/repo.git
+    branch: develop
+    lockfiles:
+      - package-lock.json
+    token_env: GIT_TOKEN   # required for non-standard hostnames
+    enabled: false

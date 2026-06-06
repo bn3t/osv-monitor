@@ -1,0 +1,9 @@
+.env
+projects.yaml
+repos/
+state/
+reports/
+logs/
+bin/
+*.lock
+*.tmp

@@ -1,0 +1,14 @@
+[Unit]
+Description=OSV-Scanner CVE monitor — daily run
+Documentation=file:///opt/osv-monitor/README.md
+
+[Timer]
+# Run at 07:30 UTC daily
+OnCalendar=*-*-* 07:30:00
+# If the system was down when the timer would have fired, run on next boot
+Persistent=true
+# Randomise start by up to 5 minutes to avoid thundering herd on shared hosts
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target
