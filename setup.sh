@@ -29,9 +29,7 @@ echo "Installing files..."
 for f in run-scan.sh sync-lockfiles.sh install-osv-scanner.sh; do
     install -m 0750 -o "${SERVICE_USER}" -g "${SERVICE_USER}" "${SCRIPT_DIR}/${f}" "${INSTALL_DIR}/${f}"
 done
-for f in parse_and_notify.py; do
-    install -m 0750 -o "${SERVICE_USER}" -g "${SERVICE_USER}" "${SCRIPT_DIR}/${f}" "${INSTALL_DIR}/${f}"
-done
+install -m 0750 -o "${SERVICE_USER}" -g "${SERVICE_USER}" "${SCRIPT_DIR}/parse_and_notify.py" "${INSTALL_DIR}/parse_and_notify.py"
 for f in projects.yaml.example .env.example; do
     install -m 0640 -o "${SERVICE_USER}" -g "${SERVICE_USER}" "${SCRIPT_DIR}/${f}" "${INSTALL_DIR}/${f}"
 done
@@ -61,7 +59,7 @@ chmod 700 "${INSTALL_DIR}/state"
 
 # Install OSV-Scanner binary
 echo "Installing OSV-Scanner..."
-INSTALL_DIR="${INSTALL_DIR}" bash "${INSTALL_DIR}/install-osv-scanner.sh"
+bash "${INSTALL_DIR}/install-osv-scanner.sh"
 
 # Install systemd units
 echo "Installing systemd units..."

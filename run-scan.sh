@@ -42,8 +42,10 @@ fi
 # Load .env
 ENV_FILE="${SCRIPT_DIR}/.env"
 if [[ -f "${ENV_FILE}" ]]; then
+    set -a
     # shellcheck source=/dev/null
-    set -a; source "${ENV_FILE}"; set +a
+    source "${ENV_FILE}"
+    set +a
 else
     err ".env not found at ${ENV_FILE}; create it from .env.example"
     exit 1

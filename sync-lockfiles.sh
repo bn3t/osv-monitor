@@ -36,7 +36,7 @@ resolve_token_env() {
     host="$(echo "${git_url}" | sed -E 's|https?://([^/]+)/.*|\1|; s|git@([^:]+):.*|\1|')"
     case "${host}" in
         github.com|*.github.com)       echo "GITHUB_TOKEN" ;;
-        gitlab.com|*gitlab*|*gitlab.*) echo "GITLAB_TOKEN" ;;
+        gitlab.com|*gitlab*)           echo "GITLAB_TOKEN" ;;
         *)                             echo "GIT_TOKEN"    ;;
     esac
 }
