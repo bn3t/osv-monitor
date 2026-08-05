@@ -4,8 +4,8 @@ OSV-Scanner v2 JSON parser, severity filter, deduplicator, and Telegram notifier
 
 Usage:
   parse_and_notify.py --projects-yaml=projects.yaml \
-      --report=missive:/opt/osv-monitor/reports/missive.json \
-      --report=cadence-flow:/opt/osv-monitor/reports/cadence-flow.json \
+      --report=my-app:/opt/osv-monitor/reports/my-app.json \
+      --report=my-other-app:/opt/osv-monitor/reports/my-other-app.json \
       [--dry-run] [--notify-resolved]
 
   parse_and_notify.py --operator-alert "HTML message"  (send raw operator alert)

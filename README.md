@@ -52,7 +52,7 @@ cd /opt/osv-monitor
 source .env
 python3 parse_and_notify.py \
   --projects-yaml=projects.yaml \
-  --report=missive:reports/missive.json \
+  --report=my-app:reports/my-app.json \
   --dry-run
 ```
 
@@ -150,7 +150,7 @@ sudo -u osv-monitor python3 -c "
 import json, pathlib
 p = pathlib.Path('/opt/osv-monitor/state/state.json')
 s = json.loads(p.read_text())
-del s['missive']
+del s['my-app']
 p.write_text(json.dumps(s, indent=2))
 "
 ```
