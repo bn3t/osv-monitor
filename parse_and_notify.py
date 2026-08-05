@@ -13,11 +13,12 @@ Usage:
 import argparse
 import html
 import json
+import math
 import os
 import sys
 import time
-import urllib.request
 import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -87,9 +88,9 @@ def _cvss3_base_score(vector: str) -> float | None:
 
         raw = min(10.0, impact + exploitability)
         # Ceiling to 1 decimal
-        import math
         return math.ceil(raw * 10) / 10
-    except Exception:
+    except (AttributeError, IndexError, TypeError, ValueError):
+        # Malformed vector string — treat as "no numeric score available".
         return None
 
 
@@ -256,9 +257,7 @@ def passes_filter(finding: dict, threshold_cvss: float, severity_labels: list[st
     if label in severity_labels:
         return True
     # Include UNKNOWN if no severity data at all (be safe)
-    if label == "UNKNOWN" and sc is None:
-        return True
-    return False
+    return label == "UNKNOWN" and sc is None
 
 
 # ---------------------------------------------------------------------------
@@ -327,7 +326,8 @@ def _tg_request(bot_token: str, method: str, payload: dict, dry_run: bool) -> bo
         body_err = e.read().decode(errors="replace")
         print(f"ERROR: Telegram HTTP {e.code}: {body_err}", file=sys.stderr)
         return False
-    except Exception as e:
+    except (OSError, ValueError) as e:
+        # Network failure (URLError subclasses OSError) or bad JSON in the reply.
         print(f"ERROR: Telegram request failed: {e}", file=sys.stderr)
         return False
 
