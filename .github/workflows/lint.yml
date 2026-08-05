@@ -20,7 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: astral-sh/ruff-action@v4
+      # No floating `v4` tag is published — pin the exact release.
+      - uses: astral-sh/ruff-action@v4.1.0
         with:
           # Pin so a new ruff release cannot change the rule set under us.
           version: 0.16.1
