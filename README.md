@@ -1,6 +1,6 @@
 # OSV Monitor
 
-Scheduled CVE scanner for npm projects. Fetches `package-lock.json` from git, runs [OSV-Scanner](https://github.com/google/osv-scanner), and sends new HIGH/CRITICAL findings to Telegram.
+Scheduled CVE scanner for npm projects. Fetches `package-lock.json` from git, runs [OSV-Scanner](https://github.com/google/osv-scanner), and sends new HIGH/CRITICAL findings to Telegram. The pinned Node.js runtime (`engines.node`) is checked too.
 
 ## Architecture
 
@@ -8,11 +8,26 @@ Scheduled CVE scanner for npm projects. Fetches `package-lock.json` from git, ru
 systemd timer (07:30 UTC daily)
   → run-scan.sh
       → sync-lockfiles.sh   (git fetch lockfiles via HTTPS token)
-      → osv-scanner --format json  (per project)
+      → node_engine.py      (engines.node → CycloneDX SBOM, per project)
+      → osv-scanner --format json  (lockfiles + Node SBOM, per project)
       → parse_and_notify.py (filter → dedup → Telegram)
 ```
 
 State is persisted in `state/state.json` so each advisory alerts exactly once.
+
+## Node.js runtime check
+
+If a project pins its Node.js version in `package.json` (e.g. for Railpack):
+
+```json
+"engines": { "node": "24.22.1" }
+```
+
+npm copies it into `package-lock.json` (`packages[""].engines.node`), so no extra file is fetched. `node_engine.py` turns it into a one-component CycloneDX SBOM (`reports/<name>.node.cdx.json`, purl `pkg:bitnami/node@<version>`) that OSV-Scanner scans together with the lockfiles. OSV covers the Node.js runtime through Bitnami's `node` advisories, so these findings use the same severity filter, dedup and alert format as npm packages (shown as **Runtime: Node.js x.y.z**).
+
+- Only exact versions are checked. A range such as `">=20"` is logged and skipped.
+- Regenerate the lockfile (`npm install`) after changing `engines.node`, or the monitor sees the old value.
+- When the pinned major line passes its end-of-life date ([Node.js release schedule](https://github.com/nodejs/Release/blob/main/schedule.json)), a one-time ⏳ alert is sent per project and major line.
 
 ## Configuration files (not in git)
 

@@ -30,6 +30,7 @@ for f in run-scan.sh sync-lockfiles.sh install-osv-scanner.sh; do
     install -m 0750 -o "${SERVICE_USER}" -g "${SERVICE_USER}" "${SCRIPT_DIR}/${f}" "${INSTALL_DIR}/${f}"
 done
 install -m 0750 -o "${SERVICE_USER}" -g "${SERVICE_USER}" "${SCRIPT_DIR}/parse_and_notify.py" "${INSTALL_DIR}/parse_and_notify.py"
+install -m 0750 -o "${SERVICE_USER}" -g "${SERVICE_USER}" "${SCRIPT_DIR}/node_engine.py" "${INSTALL_DIR}/node_engine.py"
 for f in projects.yaml.example .env.example; do
     install -m 0640 -o "${SERVICE_USER}" -g "${SERVICE_USER}" "${SCRIPT_DIR}/${f}" "${INSTALL_DIR}/${f}"
 done

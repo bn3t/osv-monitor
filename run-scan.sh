@@ -90,6 +90,7 @@ CLEAN=0
 WITH_FINDINGS=0
 ERRORS=0
 REPORT_FILES=()
+NODE_VERSION_ARGS=()
 
 while IFS= read -r project; do
     NAME="$(echo "${project}" | python3 -c "import sys,json; p=json.load(sys.stdin); print(p['name'])")"
@@ -101,10 +102,12 @@ while IFS= read -r project; do
 
     # Collect all lockfile paths for this project
     LOCKFILE_ARGS=()
+    LOCKFILE_PATHS=()
     while IFS= read -r lf; do
         LF_PATH="${REPOS_DIR}/${NAME}/${lf}"
         if [[ -f "${LF_PATH}" ]]; then
             LOCKFILE_ARGS+=("--lockfile=${LF_PATH}")
+            LOCKFILE_PATHS+=("${LF_PATH}")
         else
             err "Lockfile not found: ${LF_PATH} (skipping)"
         fi
@@ -118,6 +121,22 @@ for lf in json.load(sys.stdin):
         err "No lockfiles available for ${NAME} — skipping scan"
         ERRORS=$((ERRORS + 1))
         continue
+    fi
+
+    # Pinned Node.js runtime (engines.node) → SBOM scanned alongside the lockfiles
+    NODE_SBOM="${REPORTS_DIR}/${NAME}.node.cdx.json"
+    NODE_VERSIONS="$(python3 "${SCRIPT_DIR}/node_engine.py" \
+        --sbom-out="${NODE_SBOM}" "${LOCKFILE_PATHS[@]}" 2>> "${LOG_FILE}")" || {
+        err "${NAME}: could not extract engines.node — Node runtime not checked"
+        NODE_VERSIONS=""
+    }
+    while IFS= read -r nv; do
+        [[ -z "${nv}" ]] && continue
+        log "  ${NAME}: checking pinned Node.js ${nv}"
+        NODE_VERSION_ARGS+=("--node-version=${NAME}:${nv}")
+    done <<< "${NODE_VERSIONS}"
+    if [[ -n "${NODE_VERSIONS}" && -f "${NODE_SBOM}" ]]; then
+        LOCKFILE_ARGS+=("--lockfile=${NODE_SBOM}")
     fi
 
     log "Scanning ${NAME}..."
@@ -180,6 +199,7 @@ if [[ ${#REPORT_FILES[@]} -gt 0 ]]; then
     python3 "${SCRIPT_DIR}/parse_and_notify.py" \
         --projects-yaml="${PROJECTS_YAML}" \
         "${REPORT_ARGS[@]}" \
+        ${NODE_VERSION_ARGS[@]+"${NODE_VERSION_ARGS[@]}"} \
         2>> "${LOG_FILE}"
 fi
 

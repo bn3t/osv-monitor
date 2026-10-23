@@ -6,6 +6,7 @@ Usage:
   parse_and_notify.py --projects-yaml=projects.yaml \
       --report=my-app:/opt/osv-monitor/reports/my-app.json \
       --report=my-other-app:/opt/osv-monitor/reports/my-other-app.json \
+      [--node-version=my-app:24.22.1] \
       [--dry-run] [--notify-resolved]
 
   parse_and_notify.py --operator-alert "HTML message"  (send raw operator alert)
@@ -15,6 +16,7 @@ import html
 import json
 import math
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -136,6 +138,27 @@ def _extract_severity(vuln: dict) -> tuple[float | None, str]:
     return score, label
 
 
+def _version_key(version: str) -> tuple[int, ...]:
+    """Numeric sort key for a dotted version ("24.9.0" < "24.13.0")."""
+    return tuple(int(p) for p in re.findall(r"\d+", version.split("-")[0])[:3])
+
+
+def _pick_fixed(fixed_versions: list[str], current: str) -> str | None:
+    """Fixed version to report: the first fix after `current` on the same major
+    line (Node advisories list a fix per release line), else the highest fix."""
+    if not fixed_versions:
+        return None
+    cur = _version_key(current)
+    same_line = [v for v in fixed_versions
+                 if cur and _version_key(v)[:1] == cur[:1] and _version_key(v) > cur]
+    return min(same_line, key=_version_key) if same_line else max(fixed_versions, key=_version_key)
+
+
+def _is_node_runtime(finding: dict) -> bool:
+    # node_engine.py feeds engines.node to OSV-Scanner as Bitnami's `node` package
+    return finding.get("package_ecosystem") == "Bitnami" and finding.get("package_name") == "node"
+
+
 # ---------------------------------------------------------------------------
 # OSV JSON v2 parser
 # ---------------------------------------------------------------------------
@@ -226,7 +249,7 @@ def parse_report(report_path: Path, project_name: str) -> list[dict]:
 
                 # Deduplicate aliases
                 aliases = sorted(set(aliases) - set(group_ids))
-                fixed_versions = sorted(set(fixed_versions))
+                fixed_versions = sorted(set(fixed_versions), key=_version_key)
 
                 findings.append({
                     "project": project_name,
@@ -239,6 +262,7 @@ def parse_report(report_path: Path, project_name: str) -> list[dict]:
                     "cvss_score": best_score,
                     "severity_label": best_label,
                     "fixed_versions": fixed_versions,
+                    "fixed_version": _pick_fixed(fixed_versions, pkg_version),
                     "summary": summary,
                 })
 
@@ -301,8 +325,8 @@ def record_finding(finding: dict, state: dict) -> None:
         "severity": finding.get("severity_label"),
         "package": f"{finding['package_name']}@{finding['package_version']}",
     }
-    if finding.get("fixed_versions"):
-        entry["fixed"] = finding["fixed_versions"][-1]
+    if finding.get("fixed_version"):
+        entry["fixed"] = finding["fixed_version"]
     for fid in finding["all_ids"]:
         alerted[fid] = entry
 
@@ -345,9 +369,14 @@ def _format_finding(finding: dict) -> str:
     score_str = f" (CVSS {finding['cvss_score']:.1f})" if finding.get("cvss_score") is not None else ""
     osv_url = f"https://osv.dev/{html.escape(finding['primary_id'])}"
 
+    if _is_node_runtime(finding):
+        package_line = f"<b>Runtime:</b> Node.js {html.escape(finding['package_version'])} (engines.node)"
+    else:
+        package_line = f"<b>Package:</b> {pkg} ({html.escape(finding['package_ecosystem'])})"
+
     lines = [
         f"{emoji} <b>{project_display}</b> — new vulnerability",
-        f"<b>Package:</b> {pkg} ({html.escape(finding['package_ecosystem'])})",
+        package_line,
         f"<b>Advisory:</b> {primary}",
     ]
 
@@ -357,8 +386,8 @@ def _format_finding(finding: dict) -> str:
 
     lines.append(f"<b>Severity:</b> {label}{html.escape(score_str)}")
 
-    if finding.get("fixed_versions"):
-        lines.append(f"<b>Fixed in:</b> {html.escape(finding['fixed_versions'][-1])}")
+    if finding.get("fixed_version"):
+        lines.append(f"<b>Fixed in:</b> {html.escape(finding['fixed_version'])}")
     else:
         lines.append("<b>Fixed in:</b> no fix available")
 
@@ -416,6 +445,50 @@ def send_operator_alert(message: str, bot_token: str, chat_id: str, dry_run: boo
 
 
 # ---------------------------------------------------------------------------
+# Node.js end-of-life check
+# ---------------------------------------------------------------------------
+
+NODE_SCHEDULE_URL = "https://raw.githubusercontent.com/nodejs/Release/main/schedule.json"
+
+
+def fetch_node_schedule() -> dict | None:
+    """Node.js release schedule: {"v24": {"end": "2028-04-30", ...}, ...}."""
+    try:
+        with urllib.request.urlopen(NODE_SCHEDULE_URL, timeout=15) as resp:
+            return json.loads(resp.read())
+    except (OSError, ValueError) as e:
+        print(f"WARNING: could not fetch Node.js release schedule: {e}", file=sys.stderr)
+        return None
+
+
+def check_node_eol(node_versions: list[tuple[str, str]], schedule: dict, state: dict,
+                   today: str) -> list[str]:
+    """Return one alert per (project, major line) newly past its end-of-life date,
+    recording it in state so it is sent only once."""
+    alerts = []
+    for project, version in node_versions:
+        major = f"v{version.split('.')[0]}"
+        end = schedule.get(major, {}).get("end")
+        if not end or today < end:
+            continue
+        alerted = state.setdefault(project, {"alerted": {}}).setdefault("node_eol_alerted", {})
+        if major in alerted:
+            print(f"KNOWN: [{project}] Node.js {major} end of life (already alerted, skipping)",
+                  file=sys.stderr)
+            continue
+        alerted[major] = datetime.now(timezone.utc).isoformat()
+        print(f"NEW: [{project}] Node.js {version} is end of life since {end}", file=sys.stderr)
+        project_display = html.escape(project.replace("-", " ").title())
+        alerts.append(
+            f"⏳ <b>{project_display}</b> — Node.js end of life\n"
+            f"<b>Runtime:</b> Node.js {html.escape(version)} (engines.node)\n"
+            f"Node.js {html.escape(major)} reached end of life on {html.escape(end)} and "
+            f"no longer receives security fixes. Upgrade to a supported release line."
+        )
+    return alerts
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -424,6 +497,8 @@ def main() -> int:
     parser.add_argument("--projects-yaml", default=str(Path(__file__).parent / "projects.yaml"))
     parser.add_argument("--report", action="append", default=[], metavar="NAME:PATH",
                         help="Scan report in the form project-name:/path/to/report.json")
+    parser.add_argument("--node-version", action="append", default=[], metavar="NAME:VERSION",
+                        help="Pinned Node.js version (engines.node) to check for end of life")
     parser.add_argument("--state-dir", default=str(Path(__file__).parent / "state"))
     parser.add_argument("--dry-run", action="store_true",
                         help="Print messages to stdout instead of sending to Telegram")
@@ -506,6 +581,22 @@ def main() -> int:
                     )
 
         all_new_findings.extend(new_findings)
+
+    node_versions = []
+    for node_arg in args.node_version:
+        if ":" not in node_arg:
+            print(f"WARNING: invalid --node-version argument (expected name:version): {node_arg}",
+                  file=sys.stderr)
+            continue
+        project_name, version = node_arg.split(":", 1)
+        node_versions.append((project_name, version))
+
+    if node_versions:
+        schedule = fetch_node_schedule()
+        if schedule is not None:
+            today = datetime.now(timezone.utc).date().isoformat()
+            for alert in check_node_eol(node_versions, schedule, state, today):
+                send_operator_alert(alert, bot_token, chat_id, args.dry_run)
 
     # Send alerts for all new findings
     if all_new_findings:
