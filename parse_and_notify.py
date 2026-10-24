@@ -183,6 +183,8 @@ def parse_report(report_path: Path, project_name: str) -> list[dict]:
             pkg_name = pkg.get("name", "")
             pkg_version = pkg.get("version", "")
             pkg_ecosystem = pkg.get("ecosystem", "npm")
+            # From the lockfile's dev/optional flags: ["dev"], ["dev", "optional"], or [] for prod
+            dependency_groups: list[str] = pkg_entry.get("dependency_groups") or []
 
             vulns_by_id: dict[str, dict] = {
                 v["id"]: v for v in pkg_entry.get("vulnerabilities", [])
@@ -264,6 +266,7 @@ def parse_report(report_path: Path, project_name: str) -> list[dict]:
                     "fixed_versions": fixed_versions,
                     "fixed_version": _pick_fixed(fixed_versions, pkg_version),
                     "summary": summary,
+                    "dependency_groups": dependency_groups,
                 })
 
     return findings
@@ -282,6 +285,14 @@ def passes_filter(finding: dict, threshold_cvss: float, severity_labels: list[st
         return True
     # Include UNKNOWN if no severity data at all (be safe)
     return label == "UNKNOWN" and sc is None
+
+
+def is_skipped_dev_finding(finding: dict) -> bool:
+    """Dev-only dependency finding that may be skipped. Malicious-package advisories
+    (MAL-*) are never skipped: dev tools run at install and build time."""
+    if "dev" not in finding.get("dependency_groups", []):
+        return False
+    return not any(fid.startswith("MAL-") for fid in finding["all_ids"])
 
 
 # ---------------------------------------------------------------------------
@@ -536,6 +547,8 @@ def main() -> int:
     defaults = config.get("defaults", {})
     threshold_cvss: float = float(defaults.get("severity_threshold_cvss", 7.0))
     severity_labels: list[str] = [s.upper() for s in defaults.get("severity_labels", ["CRITICAL", "HIGH"])]
+    ignore_dev_default = bool(defaults.get("ignore_dev_dependencies", True))
+    projects_by_name = {p["name"]: p for p in config.get("projects", []) if "name" in p}
 
     state_dir = Path(args.state_dir)
     state_dir.mkdir(parents=True, exist_ok=True)
@@ -553,6 +566,14 @@ def main() -> int:
 
         findings = parse_report(report_path, project_name)
         filtered = [f for f in findings if passes_filter(f, threshold_cvss, severity_labels)]
+
+        if projects_by_name.get(project_name, {}).get("ignore_dev_dependencies", ignore_dev_default):
+            for finding in filtered:
+                if is_skipped_dev_finding(finding):
+                    print(f"SKIPPED (dev dependency): [{project_name}] {finding['primary_id']} "
+                          f"{finding['package_name']}@{finding['package_version']} "
+                          f"{finding['severity_label']}", file=sys.stderr)
+            filtered = [f for f in filtered if not is_skipped_dev_finding(f)]
 
         new_findings = []
         for finding in filtered:

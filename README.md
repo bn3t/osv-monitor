@@ -126,6 +126,23 @@ defaults:
 
 Restart is not required; takes effect on next run.
 
+## Dev dependencies
+
+By default, findings in dev-only dependencies are not alerted. OSV-Scanner labels each package from the lockfile's `dev` / `devOptional` flags, and anything labelled `dev` is skipped and logged as `SKIPPED (dev dependency)`. Turn it off globally or per project:
+
+```yaml
+defaults:
+  ignore_dev_dependencies: false   # alert on everything
+
+projects:
+  - name: my-app
+    ignore_dev_dependencies: false  # this project only
+```
+
+- Malicious-package advisories (`MAL-*`) are always alerted, dev or not. Dev tools run on laptops and in CI at install and build time.
+- `devOptional` packages (dev, and also an optional dependency of a production package) count as dev. npm does not install optional peers in production, but a true `optionalDependency` shared with dev tools would also be skipped.
+- Skipped findings are not recorded in `state.json`, so switching the setting off alerts on them at the next run.
+
 ## Checking timer status
 
 ```bash

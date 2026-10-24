@@ -16,6 +16,9 @@ defaults:
   severity_labels:
     - CRITICAL
     - HIGH
+  # Skip findings in dev-only dependencies (devDependencies and what only they pull in).
+  # Malicious-package advisories (MAL-*) are always alerted. Override per project.
+  ignore_dev_dependencies: true
 
 projects:
   # ── GitHub example ───────────────────────────────────────────────────────────
@@ -26,6 +29,7 @@ projects:
       - package-lock.json   # root lockfile
       # - apps/web/package-lock.json   # monorepo: add more paths as needed
     # token_env: GITHUB_TOKEN   # optional; auto-detected from github.com hostname
+    # ignore_dev_dependencies: false   # optional; overrides the default above
     enabled: true
 
   # ── GitLab example ───────────────────────────────────────────────────────────
