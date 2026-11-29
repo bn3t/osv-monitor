@@ -16,11 +16,62 @@ if [[ -f "${SCRIPT_DIR}/.env" ]]; then
     source "${SCRIPT_DIR}/.env"
     set +a
 fi
-REPOS_DIR="${SCRIPT_DIR}/repos"
-PROJECTS_YAML="${SCRIPT_DIR}/projects.yaml"
-LOG_FILE="${SCRIPT_DIR}/logs/osv-monitor.log"
+# Same path settings as run-scan.sh (which exports them when it calls this script)
+DATA_DIR="${OSV_MONITOR_DATA_DIR:-${SCRIPT_DIR}}"
+REPOS_DIR="${DATA_DIR}/repos"
+PROJECTS_YAML="${OSV_MONITOR_CONFIG:-${SCRIPT_DIR}/projects.yaml}"
+LOG_FILE="${OSV_MONITOR_LOG_FILE:-${DATA_DIR}/logs/osv-monitor.log}"
 
-log() { echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] sync: $*" | tee -a "${LOG_FILE}"; }
+mkdir -p "${REPOS_DIR}"
+[[ "${LOG_FILE}" == /dev/* ]] || mkdir -p "$(dirname "${LOG_FILE}")"
+
+log() {
+    local line
+    line="[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] sync: $*"
+    echo "${line}"
+    [[ "${LOG_FILE}" == /dev/* ]] || echo "${line}" >> "${LOG_FILE}"
+}
+
+# run-scan.sh passes a file here and turns its lines into one Telegram alert
+FAILURES_FILE="${OSV_MONITOR_SYNC_FAILURES:-}"
+FAILED=0
+
+# Record a project that could not be synced: name, reason (one line each)
+record_failure() {
+    log "ERROR: $1: $2"
+    FAILED=$((FAILED + 1))
+    if [[ -n "${FAILURES_FILE}" ]]; then
+        printf '%s\t%s\n' "$1" "$2" >> "${FAILURES_FILE}"
+    fi
+}
+
+# Run git and keep its output (in the log, and in GIT_OUTPUT to diagnose a failure).
+# The speed limits abort a stalled transfer instead of hanging the run, which
+# would hold the run lock and silently block every later run.
+run_git() {
+    local rc=0
+    GIT_OUTPUT="$(git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 "$@" 2>&1)" || rc=$?
+    if [[ -n "${GIT_OUTPUT}" ]]; then
+        if [[ "${LOG_FILE}" == /dev/* ]]; then
+            echo "${GIT_OUTPUT}" >&2
+        else
+            echo "${GIT_OUTPUT}" >> "${LOG_FILE}"
+        fi
+    fi
+    return "${rc}"
+}
+
+# Turn the last git error into a short reason for the alert (never the raw output)
+git_failure_reason() {
+    local action="$1"
+    if grep -qiE 'authentication failed|invalid username or token|could not read (username|password)|repository not found|returned error: 40[13]|permission denied' <<< "${GIT_OUTPUT}"; then
+        echo "${action} refused: ${TOKEN_ENV} may have expired or lost access to the repo (or the URL is wrong)"
+    elif grep -qiE "remote branch .* not found|couldn't find remote ref" <<< "${GIT_OUTPUT}"; then
+        echo "${action} failed: branch ${BRANCH} not found"
+    else
+        echo "${action} failed (see the logs)"
+    fi
+}
 
 if ! command -v python3 &>/dev/null; then
     log "ERROR: python3 required to parse projects.yaml"
@@ -80,8 +131,6 @@ print(json.dumps(projects))
 PYEOF
 )"
 
-FAILED=0
-
 while IFS= read -r project; do
     NAME="$(echo "${project}" | python3 -c "import sys,json; p=json.load(sys.stdin); print(p['name'])")"
     GIT_URL="$(echo "${project}" | python3 -c "import sys,json; p=json.load(sys.stdin); print(p['git_url'])")"
@@ -96,8 +145,7 @@ while IFS= read -r project; do
     TOKEN="${!TOKEN_ENV:-}"
 
     if [[ -z "${TOKEN}" && "${GIT_URL}" == https://* ]]; then
-        log "ERROR: ${TOKEN_ENV} is not set; cannot clone ${NAME} over HTTPS without a token"
-        FAILED=$((FAILED + 1))
+        record_failure "${NAME}" "${TOKEN_ENV} is not set; cannot fetch over HTTPS without a token"
         continue
     fi
 
@@ -107,36 +155,35 @@ while IFS= read -r project; do
 
     if [[ ! -d "${REPO_DIR}/.git" ]]; then
         log "  Cloning ${NAME} (sparse, depth 1)..."
-        if ! git clone \
+        if ! run_git clone \
             --filter=blob:none \
             --no-checkout \
             --depth 1 \
             --branch "${BRANCH}" \
             "${AUTH_URL}" \
-            "${REPO_DIR}" >> "${LOG_FILE}" 2>&1; then
-            log "ERROR: clone failed for ${NAME}"
-            FAILED=$((FAILED + 1))
+            "${REPO_DIR}"; then
+            record_failure "${NAME}" "$(git_failure_reason clone)"
+            # Remove a partial clone so the next run clones again
+            rm -rf "${REPO_DIR}"
             continue
         fi
-        git -C "${REPO_DIR}" sparse-checkout init --cone >> "${LOG_FILE}" 2>&1
+        run_git -C "${REPO_DIR}" sparse-checkout init --cone
         SPARSE_PATHS=()
         while IFS= read -r lf; do
             SPARSE_PATHS+=("${lf}")
         done <<< "${LOCKFILES}"
-        git -C "${REPO_DIR}" sparse-checkout set "${SPARSE_PATHS[@]}" >> "${LOG_FILE}" 2>&1
-        git -C "${REPO_DIR}" checkout >> "${LOG_FILE}" 2>&1
+        run_git -C "${REPO_DIR}" sparse-checkout set "${SPARSE_PATHS[@]}"
+        run_git -C "${REPO_DIR}" checkout
     else
         log "  Fetching ${NAME}..."
         # Refresh the remote URL so a rotated token takes effect immediately
-        git -C "${REPO_DIR}" remote set-url origin "${AUTH_URL}" >> "${LOG_FILE}" 2>&1
-        if ! git -C "${REPO_DIR}" fetch --depth 1 origin "${BRANCH}" >> "${LOG_FILE}" 2>&1; then
-            log "ERROR: fetch failed for ${NAME}"
-            FAILED=$((FAILED + 1))
+        run_git -C "${REPO_DIR}" remote set-url origin "${AUTH_URL}"
+        if ! run_git -C "${REPO_DIR}" fetch --depth 1 origin "${BRANCH}"; then
+            record_failure "${NAME}" "$(git_failure_reason fetch)"
             continue
         fi
-        if ! git -C "${REPO_DIR}" reset --hard "origin/${BRANCH}" >> "${LOG_FILE}" 2>&1; then
-            log "ERROR: reset failed for ${NAME}"
-            FAILED=$((FAILED + 1))
+        if ! run_git -C "${REPO_DIR}" reset --hard "origin/${BRANCH}"; then
+            record_failure "${NAME}" "$(git_failure_reason reset)"
             continue
         fi
     fi
@@ -144,7 +191,7 @@ while IFS= read -r project; do
     # Verify lockfiles exist after sync
     while IFS= read -r lf; do
         if [[ ! -f "${REPO_DIR}/${lf}" ]]; then
-            log "WARNING: lockfile not found after sync: ${REPO_DIR}/${lf}"
+            record_failure "${NAME}" "${lf} not found on branch ${BRANCH} (check lockfiles in projects.yaml)"
         else
             log "  OK: ${lf}"
         fi

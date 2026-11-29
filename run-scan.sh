@@ -5,11 +5,20 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LOCKFILE_RUN="${SCRIPT_DIR}/.run.lock"
-LOG_FILE="${SCRIPT_DIR}/logs/osv-monitor.log"
-PROJECTS_YAML="${SCRIPT_DIR}/projects.yaml"
-REPORTS_DIR="${SCRIPT_DIR}/reports"
-REPOS_DIR="${SCRIPT_DIR}/repos"
+# Paths default to the script directory (the /opt/osv-monitor server install).
+# Override them to run from elsewhere, e.g. a test setup.
+DATA_DIR="${OSV_MONITOR_DATA_DIR:-${SCRIPT_DIR}}"
+PROJECTS_YAML="${OSV_MONITOR_CONFIG:-${SCRIPT_DIR}/projects.yaml}"
+# Set to /dev/stderr to log to the console only
+LOG_FILE="${OSV_MONITOR_LOG_FILE:-${DATA_DIR}/logs/osv-monitor.log}"
+LOCKFILE_RUN="${DATA_DIR}/.run.lock"
+STATE_DIR="${DATA_DIR}/state"
+REPORTS_DIR="${DATA_DIR}/reports"
+REPOS_DIR="${DATA_DIR}/repos"
+export OSV_MONITOR_DATA_DIR="${DATA_DIR}" OSV_MONITOR_CONFIG="${PROJECTS_YAML}" OSV_MONITOR_LOG_FILE="${LOG_FILE}"
+
+mkdir -p "${STATE_DIR}" "${REPORTS_DIR}" "${REPOS_DIR}"
+[[ "${LOG_FILE}" == /dev/* ]] || mkdir -p "$(dirname "${LOG_FILE}")"
 
 # Prefer local bin/ copy; fall back to system PATH (useful on macOS for manual testing)
 if [[ -x "${SCRIPT_DIR}/bin/osv-scanner" ]]; then
@@ -20,11 +29,30 @@ else
     OSV_BIN="${SCRIPT_DIR}/bin/osv-scanner"  # will error clearly below
 fi
 
-log() { echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] run: $*" | tee -a "${LOG_FILE}"; }
-err() { log "ERROR: $*"; }
+log() {
+    local line
+    line="[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] run: $*"
+    echo "${line}"
+    [[ "${LOG_FILE}" == /dev/* ]] || echo "${line}" >> "${LOG_FILE}"
+}
+LAST_ERROR=""
+err() { LAST_ERROR="$*"; log "ERROR: $*"; }
+
+html_escape() {
+    local s="$1"
+    s="${s//&/&amp;}"; s="${s//</&lt;}"; s="${s//>/&gt;}"
+    printf '%s' "${s}"
+}
+
+# Send an operator alert to Telegram (HTML). Never fails the run.
+operator_alert() {
+    python3 "${SCRIPT_DIR}/parse_and_notify.py" --operator-alert "$1" \
+        2>> "${LOG_FILE}" || true
+}
 
 # Single-instance guard — cross-platform (flock on Linux, mkdir fallback on macOS)
 LOCKFILE_DIR="${LOCKFILE_RUN}.d"
+LOCK_DIR_HELD=""
 if command -v flock &>/dev/null; then
     exec 200>"${LOCKFILE_RUN}"
     if ! flock -n 200; then
@@ -36,36 +64,65 @@ else
         echo "Another osv-monitor run is in progress. Exiting." >&2
         exit 0
     fi
-    trap 'rmdir "${LOCKFILE_DIR}" 2>/dev/null || true' EXIT
+    LOCK_DIR_HELD=1
 fi
 
-# Load .env
+# A run that stops with an error (missing scanner, unreadable config, …) still
+# alerts on Telegram, as long as the Telegram credentials are available.
+on_exit() {
+    local rc=$?
+    if [[ ${rc} -ne 0 && -n "${TELEGRAM_BOT_TOKEN:-}" && -n "${TELEGRAM_CHAT_ID:-}" ]]; then
+        operator_alert "⚠️ osv-monitor: run failed (exit ${rc}): $(html_escape "${LAST_ERROR:-see the logs}")"
+    fi
+    if [[ -n "${LOCK_DIR_HELD}" ]]; then
+        rmdir "${LOCKFILE_DIR}" 2>/dev/null || true
+    fi
+}
+trap on_exit EXIT
+
+# Load .env when present; otherwise the variables must already be in the environment.
 ENV_FILE="${SCRIPT_DIR}/.env"
 if [[ -f "${ENV_FILE}" ]]; then
     set -a
     # shellcheck source=/dev/null
     source "${ENV_FILE}"
     set +a
-else
-    err ".env not found at ${ENV_FILE}; create it from .env.example"
-    exit 1
 fi
 
 # Validate required vars
 for VAR in TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID; do
     if [[ -z "${!VAR:-}" ]]; then
-        err "Required env var ${VAR} is not set in .env"
+        err "Required env var ${VAR} is not set (in .env or the environment)"
         exit 1
     fi
 done
 
+if [[ ! -f "${PROJECTS_YAML}" ]]; then
+    err "projects.yaml not found at ${PROJECTS_YAML}; create it from projects.yaml.example"
+    exit 1
+fi
+
 log "=== OSV Monitor run started ==="
 
-# Sync lockfiles
+# Sync lockfiles. sync-lockfiles.sh writes one "name<TAB>reason" line per
+# project it could not fetch (e.g. an expired token); they become one alert.
+SYNC_FAILURES_FILE="${DATA_DIR}/.sync-failures"
+: > "${SYNC_FAILURES_FILE}"
+export OSV_MONITOR_SYNC_FAILURES="${SYNC_FAILURES_FILE}"
 log "Syncing lockfiles..."
-if ! bash "${SCRIPT_DIR}/sync-lockfiles.sh"; then
-    SYNC_FAILURES=$?
-    err "${SYNC_FAILURES} project(s) failed to sync — continuing with available lockfiles"
+SYNC_RC=0
+bash "${SCRIPT_DIR}/sync-lockfiles.sh" || SYNC_RC=$?
+if [[ -s "${SYNC_FAILURES_FILE}" ]]; then
+    err "$(wc -l < "${SYNC_FAILURES_FILE}" | tr -d ' ') project(s) failed to sync — continuing with available lockfiles"
+    MSG="⚠️ osv-monitor: could not fetch the lockfiles of:"
+    while IFS=$'\t' read -r FAILED_NAME FAILED_REASON; do
+        MSG+=$'\n'"• <b>$(html_escape "${FAILED_NAME}")</b>: $(html_escape "${FAILED_REASON}")"
+    done < "${SYNC_FAILURES_FILE}"
+    MSG+=$'\n\n'"These projects are scanned from their last fetched copy, or skipped if there is none."
+    operator_alert "${MSG}"
+elif [[ ${SYNC_RC} -ne 0 ]]; then
+    err "sync-lockfiles.sh failed (exit ${SYNC_RC}) — continuing with available lockfiles"
+    operator_alert "⚠️ osv-monitor: lockfile sync failed (exit ${SYNC_RC}). Check the logs."
 fi
 
 # Parse enabled projects from projects.yaml
@@ -146,14 +203,14 @@ for lf in json.load(sys.stdin):
         exit 1
     fi
 
-    set +e
+    # Capture the exit code without `set -e`: it used to be switched on here
+    # and stayed on for every later project.
+    OSV_RC=0
     "${OSV_BIN}" scan \
         "${LOCKFILE_ARGS[@]}" \
         --format json \
         > "${PROJECT_REPORT}" \
-        2>> "${LOG_FILE}"
-    OSV_RC=$?
-    set -e
+        2>> "${LOG_FILE}" || OSV_RC=$?
 
     case "${OSV_RC}" in
         0)
@@ -198,6 +255,7 @@ if [[ ${#REPORT_FILES[@]} -gt 0 ]]; then
     done
     python3 "${SCRIPT_DIR}/parse_and_notify.py" \
         --projects-yaml="${PROJECTS_YAML}" \
+        --state-dir="${STATE_DIR}" \
         "${REPORT_ARGS[@]}" \
         ${NODE_VERSION_ARGS[@]+"${NODE_VERSION_ARGS[@]}"} \
         2>> "${LOG_FILE}"

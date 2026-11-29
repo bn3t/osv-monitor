@@ -8,7 +8,7 @@
 #       github.com          → GITHUB_TOKEN
 #       gitlab.com / *gitlab* → GITLAB_TOKEN
 #       anything else       → GIT_TOKEN
-#   Tokens are loaded from .env at runtime; never put them in this file.
+#   Tokens come from .env (or the environment); never put them in this file.
 
 defaults:
   # Alert when CVSS base score >= this value OR severity label is in severity_labels.
