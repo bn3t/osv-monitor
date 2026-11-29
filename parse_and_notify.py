@@ -505,12 +505,14 @@ def check_node_eol(node_versions: list[tuple[str, str]], schedule: dict, state: 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="OSV-Scanner result notifier")
-    parser.add_argument("--projects-yaml", default=str(Path(__file__).parent / "projects.yaml"))
+    data_dir = Path(os.environ.get("OSV_MONITOR_DATA_DIR") or Path(__file__).parent)
+    parser.add_argument("--projects-yaml",
+                        default=os.environ.get("OSV_MONITOR_CONFIG") or str(Path(__file__).parent / "projects.yaml"))
     parser.add_argument("--report", action="append", default=[], metavar="NAME:PATH",
                         help="Scan report in the form project-name:/path/to/report.json")
     parser.add_argument("--node-version", action="append", default=[], metavar="NAME:VERSION",
                         help="Pinned Node.js version (engines.node) to check for end of life")
-    parser.add_argument("--state-dir", default=str(Path(__file__).parent / "state"))
+    parser.add_argument("--state-dir", default=str(data_dir / "state"))
     parser.add_argument("--dry-run", action="store_true",
                         help="Print messages to stdout instead of sending to Telegram")
     parser.add_argument("--notify-resolved", action="store_true",

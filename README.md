@@ -168,6 +168,8 @@ run complete: 3 projects, 2 clean, 1 with findings, 0 errors
 2. `sudo -u osv-monitor vi /opt/osv-monitor/.env` — update `GITHUB_TOKEN`.
 3. The next scheduled run will use the new token automatically.
 
+If a token expires or loses access, the run sends one ⚠️ alert that names each project it could not fetch and the reason, for example `fetch refused: GITHUB_TOKEN may have expired or lost access to the repo`. A project that was fetched before is then scanned from its last fetched copy, so its results may be out of date until the token is fixed. A lockfile path in `projects.yaml` that doesn't exist on the branch also triggers this alert. If a run stops with an error (for example, the scanner is missing), it sends a `run failed` alert.
+
 ## Rotating the Telegram bot token
 
 1. Revoke the old token via @BotFather (`/revoke`), get the new one.
@@ -192,3 +194,9 @@ p.write_text(json.dumps(s, indent=2))
 ```bash
 sudo -u osv-monitor OSV_VERSION=v2.x.y bash /opt/osv-monitor/install-osv-scanner.sh --update
 ```
+
+Use v2.7.1 or later: older releases (e.g. v2.3.8) reject the `pkg:bitnami/node` SBOM, so the Node.js runtime check silently finds nothing.
+
+## License
+
+[MIT](LICENSE) © 2026 Bernard Niset

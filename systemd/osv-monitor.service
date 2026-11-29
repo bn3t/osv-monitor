@@ -10,6 +10,9 @@ User=osv-monitor
 Group=osv-monitor
 EnvironmentFile=-/opt/osv-monitor/.env
 ExecStart=/opt/osv-monitor/run-scan.sh
+# A oneshot unit has no start timeout by default: a hung run would hold the
+# run lock and block every later run without any alert.
+TimeoutStartSec=1h
 WorkingDirectory=/opt/osv-monitor
 
 # Security hardening

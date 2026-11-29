@@ -3,7 +3,7 @@
 # Usage: ./install-osv-scanner.sh [--update]
 set -euo pipefail
 
-OSV_VERSION="${OSV_VERSION:-v2.3.8}"
+OSV_VERSION="${OSV_VERSION:-v2.7.1}"
 INSTALL_DIR="${INSTALL_DIR:-/opt/osv-monitor/bin}"
 BINARY="${INSTALL_DIR}/osv-scanner"
 
